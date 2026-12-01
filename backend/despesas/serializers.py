@@ -1,3 +1,4 @@
+from despesas.api_errors import api_validation_detail
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
@@ -405,42 +406,44 @@ class TransacaoOperationSerializer(serializers.Serializer):
         operacao = attrs["operacao"]
         required_by_operation = {
             Transacao.Operacao.CREDITO: (
-                "centro",
+                "id_centro",
                 "ano_fiscal",
-                "natureza",
+                "id_natureza",
                 "montante",
             ),
-            Transacao.Operacao.REFORCO: ("empenho", "montante"),
+            Transacao.Operacao.REFORCO: ("id_empenho", "montante"),
             Transacao.Operacao.DISTRIBUICAO: (
-                "centro",
+                "id_centro",
                 "ano_fiscal",
-                "natureza",
-                "unidade",
+                "id_natureza",
+                "id_unidade",
                 "montante",
             ),
             Transacao.Operacao.TRANSFERENCIA: (
-                "centro",
+                "id_centro",
                 "ano_fiscal",
-                "natureza",
-                "unidade_origem",
-                "unidade_destino",
+                "id_natureza",
+                "id_unidade_origem",
+                "id_unidade_destino",
                 "montante",
             ),
             Transacao.Operacao.DESPESA: (
-                "empenho",
-                "finalidade",
-                "unidade",
+                "id_empenho",
+                "id_finalidade",
+                "id_unidade",
                 "montante",
             ),
-            Transacao.Operacao.ANULACAO: ("empenho", "montante"),
+            Transacao.Operacao.ANULACAO: ("id_empenho", "montante"),
             Transacao.Operacao.CONVERSAO: (
-                "empenho_origem",
-                "empenho_destino",
+                "id_empenho_origem",
+                "id_empenho_destino",
                 "montante",
             ),
         }
         missing = [
-            field for field in required_by_operation[operacao] if field not in attrs
+            field
+            for field in required_by_operation[operacao]
+            if (self.fields[field].source or field) not in attrs
         ]
         if missing:
             raise serializers.ValidationError(
@@ -504,7 +507,7 @@ class TransacaoOperationSerializer(serializers.Serializer):
             if operation == Transacao.Operacao.DESPESA:
                 return services.registrar_despesa(
                     validated_data["empenho"],
-                    validated_data.get("unidade"),
+                    validated_data["unidade"],
                     validated_data["finalidade"],
                     validated_data["montante"],
                     beneficiario=validated_data.get("beneficiario"),
@@ -520,12 +523,7 @@ class TransacaoOperationSerializer(serializers.Serializer):
                 **kwargs,
             )
         except (DjangoValidationError, services.RegraDeNegocio) as exc:
-            detail = (
-                services.detalhe_validacao(exc)
-                if isinstance(exc, DjangoValidationError)
-                else str(exc)
-            )
-            raise serializers.ValidationError(detail) from exc
+            raise serializers.ValidationError(api_validation_detail(exc)) from exc
 
 
 class CorrecaoLinhaSerializer(serializers.Serializer):
@@ -585,9 +583,4 @@ class TransacaoCorrecaoSerializer(serializers.Serializer):
                 **correction_args,
             )
         except (DjangoValidationError, services.RegraDeNegocio) as exc:
-            detail = (
-                services.detalhe_validacao(exc)
-                if isinstance(exc, DjangoValidationError)
-                else str(exc)
-            )
-            raise serializers.ValidationError(detail) from exc
+            raise serializers.ValidationError(api_validation_detail(exc)) from exc

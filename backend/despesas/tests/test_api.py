@@ -310,6 +310,23 @@ class TransactionApiTests(BaseRazao):
             self.assertEqual(response.status_code, 400)
         self.assertEqual(Transacao.objects.count(), 0)
 
+    def test_transaction_operation_required_fields_use_public_names(self):
+        response = self.api.post(
+            reverse("despesas:transacoes-list"),
+            {
+                "operacao": "distribuicao",
+                "id_centro": self.centro.pk,
+                "ano_fiscal": 2026,
+                "id_natureza": self.custeio.pk,
+                "montante": "50.00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("id_unidade", response.data)
+        self.assertNotIn("unidade", response.data)
+
     def test_create_transfer_between_units(self):
         self.creditar(300)
         self.distribuir(self.A, 200)
@@ -384,24 +401,22 @@ class TransactionApiTests(BaseRazao):
         self.assertEqual(response.data["operacao"], Transacao.Operacao.DESPESA)
         self.assertEqual(response.data["lancamentos"][0]["tipo_movimento"], "Pagamento")
 
-    def test_create_expense_without_unit(self):
-        empenho = self.novo_empenho("001", self.bolsa2a)
-        self.creditar(500)
-        services.reforcar_empenho(empenho, 500, self.usuario)
+    def test_create_expense_requires_unit(self):
         response = self.api.post(
             reverse("despesas:transacoes-list"),
             {
                 "operacao": "despesa",
-                "id_empenho": empenho.pk,
+                "id_empenho": self.novo_empenho("001", self.bolsa2a).pk,
                 "id_finalidade": self.bolsa2a.pk,
                 "montante": "50.00",
             },
             format="json",
         )
 
-        self.assertEqual(response.status_code, 201, response.data)
-        self.assertEqual(response.data["lancamentos"][0]["tipo_movimento"], "Pagamento")
-        self.assertIsNone(response.data["lancamentos"][0]["id_unidade"])
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("id_unidade", response.data)
+        self.assertNotIn("unidade", response.data)
+        self.assertEqual(Transacao.objects.count(), 0)
 
     def test_create_empenho_annulment(self):
         empenho = self.novo_empenho("001", self.bolsa2a)
@@ -532,6 +547,25 @@ class TransactionApiTests(BaseRazao):
         self.assertEqual(response.status_code, 400, response.data)
         self.assertEqual(VinculoBolsa.objects.count(), 0)
 
+    def test_document_validation_error_keeps_document_field_path(self):
+        empenho = self.novo_empenho("001", self.passagens)
+        response = self.api.post(
+            reverse("despesas:transacoes-list"),
+            {
+                "operacao": "despesa",
+                "id_empenho": empenho.pk,
+                "id_finalidade": self.passagens.pk,
+                "id_unidade": self.A.pk,
+                "montante": "10.00",
+            },
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIn("documentos", response.data)
+        self.assertIn("id_tipo_documento", response.data["documentos"][0])
+        self.assertNotIn("detail", response.data)
+
     def test_create_and_pay_siafi_list_through_api(self):
         bolsista = self.bolsista()
         vinculo = VinculoBolsa.objects.create(
@@ -593,6 +627,58 @@ class TransactionApiTests(BaseRazao):
         self.assertEqual(empenho_adicional.saldo, Decimal("0"))
         parcela.refresh_from_db()
         self.assertEqual(parcela.status, ParcelaBolsa.Status.PAGA)
+
+    def test_siafi_errors_identify_parcela_and_empenho_fields(self):
+        bolsista = self.bolsista()
+        vinculo = VinculoBolsa.objects.create(
+            bolsista=bolsista,
+            unidade=self.A,
+            finalidade=self.bolsa2a,
+            valor_mensal=Decimal("100"),
+            inicio=dt.date(2026, 7, 1),
+            fim=dt.date(2026, 7, 31),
+        )
+        parcela = services.gerar_parcelas(vinculo)[0]
+        lista = services.criar_lista(self.centro, parcela.competencia)
+
+        rejected = self.api.post(
+            reverse("despesas:listas-siafi-incluir-parcelas", args=[lista.pk]),
+            {"parcelas": [parcela.pk]},
+            format="json",
+        )
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn("parcelas", rejected.data)
+        self.assertIsInstance(rejected.data["parcelas"], list)
+        self.assertNotIn("detail", rejected.data)
+        self.assertIn(str(parcela.pk), str(rejected.data["parcelas"]))
+        rejection_message = str(rejected.data["parcelas"])
+        self.assertNotIn("id_parcela_bolsa", rejection_message)
+        self.assertNotIn("/despesas/", rejection_message)
+        self.assertNotIn("enviando", rejection_message)
+
+        self.creditar(100)
+        self.distribuir(self.A, 100)
+        services.alocar_parcela(parcela)
+        included = self.api.post(
+            reverse("despesas:listas-siafi-incluir-parcelas", args=[lista.pk]),
+            {"parcelas": [parcela.pk]},
+            format="json",
+        )
+        self.assertEqual(included.status_code, 201, included.data)
+
+        paid = self.api.post(
+            reverse("despesas:listas-siafi-pagar", args=[lista.pk]),
+            {"numero_siafi": "2026LS000123"},
+            format="json",
+        )
+        self.assertEqual(paid.status_code, 400, paid.data)
+        self.assertIn("divisoes", paid.data)
+        self.assertNotIn("detail", paid.data)
+        self.assertIn(str(parcela.pk), str(paid.data["divisoes"]))
+        payment_message = str(paid.data["divisoes"])
+        self.assertIn("não possui empenho definido para pagamento", payment_message)
+        self.assertNotIn("Informe", payment_message)
+        self.assertNotIn("campo", payment_message)
 
     def test_removing_draft_list_item_does_not_cancel_allocation(self):
         bolsista = self.bolsista()

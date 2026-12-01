@@ -3,6 +3,7 @@ from entidades.models import Centro, Pessoa, Unidade
 from rest_framework import serializers
 
 from despesas import services
+from despesas.api_errors import api_validation_detail
 from despesas.models import (
     Empenho,
     Finalidade,
@@ -62,7 +63,7 @@ class VinculoBolsaSerializer(serializers.ModelSerializer):
         try:
             return super().create(validated_data)
         except DjangoValidationError as exc:
-            raise serializers.ValidationError(exc.messages) from exc
+            raise serializers.ValidationError(api_validation_detail(exc)) from exc
 
 
 class ParcelaBolsaSerializer(serializers.ModelSerializer):
@@ -89,7 +90,10 @@ class ParcelaBolsaSerializer(serializers.ModelSerializer):
 
 class ParcelaAlocacaoSerializer(serializers.Serializer):
     empenho_previsto = serializers.PrimaryKeyRelatedField(
-        queryset=Empenho.objects.all(), required=False, allow_null=True
+        queryset=Empenho.objects.all(),
+        required=False,
+        allow_null=True,
+        help_text="ID do empenho que pagará esta parcela.",
     )
 
     def save(self, *, parcela):
@@ -98,12 +102,9 @@ class ParcelaAlocacaoSerializer(serializers.Serializer):
                 parcela, self.validated_data.get("empenho_previsto")
             )
         except (DjangoValidationError, services.RegraDeNegocio) as exc:
-            detail = (
-                services.detalhe_validacao(exc)
-                if isinstance(exc, DjangoValidationError)
-                else str(exc)
-            )
-            raise serializers.ValidationError(detail) from exc
+            raise serializers.ValidationError(
+                api_validation_detail(exc, field="empenho_previsto")
+            ) from exc
 
 
 class ParcelaListaSIAFISerializer(serializers.ModelSerializer):
@@ -152,18 +153,25 @@ class ListaSIAFICreateSerializer(serializers.Serializer):
 
 class ListaSIAFIIncluirParcelasSerializer(serializers.Serializer):
     parcelas = serializers.PrimaryKeyRelatedField(
-        queryset=ParcelaBolsa.objects.all(), many=True, allow_empty=False
+        queryset=ParcelaBolsa.objects.all(),
+        many=True,
+        allow_empty=False,
+        help_text="IDs das parcelas já alocadas; aloque cada parcela antes de incluí-la.",
     )
 
     def save(self, *, lista):
         try:
             return services.incluir_parcelas(lista, self.validated_data["parcelas"])
         except (DjangoValidationError, services.RegraDeNegocio) as exc:
-            detail = (
-                services.detalhe_validacao(exc)
-                if isinstance(exc, DjangoValidationError)
-                else str(exc)
-            )
+            if isinstance(exc, services.ParcelaNaoIncluivel):
+                detail = {"parcelas": [str(exc)]}
+            else:
+                field = (
+                    "parcelas"
+                    if isinstance(exc, DjangoValidationError)
+                    else None
+                )
+                detail = api_validation_detail(exc, field=field)
             raise serializers.ValidationError(detail) from exc
 
 
@@ -179,7 +187,14 @@ class DivisaoParcelaSerializer(serializers.Serializer):
 
 class ListaSIAFIPagamentoSerializer(serializers.Serializer):
     numero_siafi = serializers.CharField(max_length=64, trim_whitespace=True)
-    divisoes = DivisaoParcelaSerializer(many=True, required=False)
+    divisoes = DivisaoParcelaSerializer(
+        many=True,
+        required=False,
+        help_text=(
+            'Para informar o empenho de uma parcela, envie, por exemplo, [{"parcela": '
+            '1, "partes": [{"empenho": 2, "valor": "100.00"}]}].'
+        ),
+    )
 
     def save(self, *, lista, usuario):
         divisoes = {}
@@ -206,12 +221,17 @@ class ListaSIAFIPagamentoSerializer(serializers.Serializer):
                 divisoes=divisoes,
             )
         except (DjangoValidationError, services.RegraDeNegocio) as exc:
-            detail = (
-                services.detalhe_validacao(exc)
-                if isinstance(exc, DjangoValidationError)
-                else str(exc)
+            field = (
+                "divisoes"
+                if isinstance(
+                    exc,
+                    (DjangoValidationError, services.EmpenhoPrevistoObrigatorio),
+                )
+                else None
             )
-            raise serializers.ValidationError(detail) from exc
+            raise serializers.ValidationError(
+                api_validation_detail(exc, field=field)
+            ) from exc
 
 
 class DestinoSaldoSerializer(serializers.Serializer):

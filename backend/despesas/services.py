@@ -67,6 +67,14 @@ class SaldoInsuficiente(RegraDeNegocio):
     """A operação deixaria algum saldo negativo."""
 
 
+class ParcelaNaoIncluivel(RegraDeNegocio):
+    """Uma parcela específica não pode ser incluída na lista."""
+
+
+class EmpenhoPrevistoObrigatorio(RegraDeNegocio):
+    """A parcela precisa de uma divisão de pagamento com empenho informado."""
+
+
 class ErroValidacaoDocumentos(ValidationError):
     """Erros de documentos que precisam manter a identificação de cada campo."""
 
@@ -90,6 +98,10 @@ def detalhe_validacao(exc: ValidationError) -> dict | list:
 # ---------------------------------------------------------------------------
 # Utilidades
 # ---------------------------------------------------------------------------
+
+
+def dinheiro_string(montante):
+    return f"R$ {montante:.2f}"
 
 
 def _dinheiro(valor) -> Decimal:
@@ -957,8 +969,8 @@ def alocar_parcela(
     disponivel = saldos.disponivel_unidade(unidade, parcela.ano_fiscal, natureza)
     if disponivel < parcela.valor:
         raise SaldoInsuficiente(
-            f"A unidade '{unidade}' tem {disponivel} disponível em {parcela.ano_fiscal} "
-            f"({natureza}) e a parcela é de {parcela.valor}: ela permanece prevista."
+            f"A unidade '{unidade}' tem {dinheiro_string(disponivel)} disponível em {parcela.ano_fiscal} "
+            f"({natureza}) e a parcela é de {dinheiro_string(parcela.valor)}: ela permanece prevista."
         )
 
     parcela.status = ParcelaBolsa.Status.ALOCADA
@@ -1008,15 +1020,22 @@ def incluir_parcelas(
             .get(pk=parcela.pk)
         )
         if parcela.status != ParcelaBolsa.Status.ALOCADA:
-            raise RegraDeNegocio(
-                f"A parcela {parcela} precisa estar alocada para entrar em uma lista."
+            raise ParcelaNaoIncluivel(
+                f"A parcela {parcela.pk} ({parcela}) precisa estar alocada para "
+                "ser incluída nesta lista."
             )
         if parcela.competencia != lista.competencia:
-            raise ValidationError("A parcela é de outra competência.")
+            raise ValidationError(
+                f"A parcela {parcela.pk} ({parcela}) é de outra competência."
+            )
         if parcela.vinculo.unidade.centro_id != lista.centro_id:
-            raise ValidationError("A parcela é de uma unidade de outro centro.")
+            raise ValidationError(
+                f"A parcela {parcela.pk} ({parcela}) é de uma unidade de outro centro."
+            )
         if parcela.lista_id is not None:
-            raise RegraDeNegocio("A parcela já está em uma lista.")
+            raise ParcelaNaoIncluivel(
+                f"A parcela {parcela.pk} ({parcela}) já está em uma lista."
+            )
         parcela.lista = lista
         parcela.save(update_fields=["lista"])
         adicionadas.append(parcela)
@@ -1079,8 +1098,9 @@ def pagar_lista(
         partes = divisoes.get(parcela.pk)
         if partes is None:
             if parcela.empenho_previsto is None:
-                raise RegraDeNegocio(
-                    f"Informe de qual empenho sai a parcela de {parcela.vinculo.bolsista}."
+                raise EmpenhoPrevistoObrigatorio(
+                    f"A parcela {parcela.pk} ({parcela.vinculo.bolsista}) não possui "
+                    "empenho definido para pagamento."
                 )
             partes = [(parcela.empenho_previsto, parcela.valor)]
         if sum((_dinheiro(v) for _, v in partes), ZERO) != parcela.valor:

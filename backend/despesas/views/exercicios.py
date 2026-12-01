@@ -1,4 +1,5 @@
 from despesas import saldos, services
+from despesas.api_errors import api_validation_detail
 from despesas.models import ExercicioCentro
 from despesas.serializers import TransacaoReadSerializer
 from despesas.serializers_bolsas import (
@@ -19,11 +20,7 @@ class PendenciasQuerySerializer(serializers.Serializer):
 
 
 def _validation_detail(exc):
-    return (
-        services.detalhe_validacao(exc)
-        if isinstance(exc, DjangoValidationError)
-        else str(exc)
-    )
+    return api_validation_detail(exc)
 
 
 def _serialize_pendencias(result):
