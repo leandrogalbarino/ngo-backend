@@ -1,6 +1,6 @@
 from io import StringIO
 
-from despesas.models import Finalidade, Natureza, TipoMovimento
+from despesas.models import Almoxarifado, Finalidade, Natureza, TipoMovimento
 from django.core.management import call_command
 from django.test import TestCase
 from entidades.models import Unidade
@@ -66,6 +66,13 @@ class LegacyDatabaseSeedTests(TestCase):
         self.assertTrue(Natureza.objects.exists())
         self.assertTrue(Finalidade.objects.exists())
         self.assertEqual(TipoMovimento.objects.count(), 12)
+        self.assertEqual(Almoxarifado.objects.count(), 10)
+        self.assertEqual(Almoxarifado.objects.filter(id_almox=3).count(), 10)
+        almoxarifado = Almoxarifado.objects.get(
+            pk=(3, 91, "10.31.02.01.3.0")
+        )
+        self.assertEqual(almoxarifado.id_almox, 3)
+        self.assertTrue(almoxarifado.descr_cc.startswith("CC -"))
         self.assertFalse(
             Finalidade.objects.filter(pk__in=[36, 37, 39, 40, 41, 42, 43, 44]).exists()
         )

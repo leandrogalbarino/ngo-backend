@@ -135,6 +135,9 @@ class UnidadeSIE(models.Model):
         managed = False
         db_table = "v_sie_unidades"
 
+    def __str__(self):
+        return self.nome_unidade
+
 
 class Unidade(models.Model):
     """

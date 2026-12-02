@@ -2,6 +2,7 @@ from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 from rest_framework_nested import routers
 
+from despesas.views.almoxarifados import AlmoxarifadoViewSet
 from despesas.views.bolsas import (
     ListaSIAFIViewSet,
     ParcelaBolsaViewSet,
@@ -48,7 +49,10 @@ router.register(
 router.register("transacoes", TransacoesViewSet, basename="transacoes")
 router.register("empenhos", EmpenhoViewSet, basename="empenhos")
 router.register("centros", CentroSaldoViewSet, basename="centros")
+
+router.register("almoxarifados", AlmoxarifadoViewSet, basename="almoxarifados")
 router.register("unidades", UnidadeSaldoViewSet, basename="unidades")
+
 router.register("vinculos-bolsa", VinculoBolsaViewSet, basename="vinculos-bolsa")  # OK
 router.register("parcelas-bolsa", ParcelaBolsaViewSet, basename="parcelas-bolsa")  # OK
 router.register("listas-siafi", ListaSIAFIViewSet, basename="listas-siafi")

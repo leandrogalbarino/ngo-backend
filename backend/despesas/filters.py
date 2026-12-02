@@ -9,6 +9,7 @@ from django_filters import (
 )
 
 from .models import (
+    Almoxarifado,
     Empenho,
     Finalidade,
     GrupoFinalidade,
@@ -157,6 +158,20 @@ class EmpenhoFilterSet(ActiveFilterSet):
 
     class Meta:
         model = Empenho
+        fields = []
+
+
+class AlmoxarifadoFilterSet(FilterSet):
+    nome_almox = CharFilter(field_name="nome_almox", lookup_expr="icontains")
+    id_almox = NumberFilter(field_name="id_almox")
+
+    id_unidade = NumberFilter(field_name="unidade_sie_id")
+    nome_unidade = CharFilter(field_name="nome_unidade", lookup_expr="icontains")
+
+    cod_estruturado = CharFilter(field_name="cod_estruturado", lookup_expr="icontains")
+
+    class Meta:
+        model = Almoxarifado
         fields = []
 
 

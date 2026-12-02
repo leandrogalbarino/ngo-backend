@@ -51,7 +51,7 @@ from decimal import Decimal, InvalidOperation
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import Q, Sum
-from entidades.models import Discente, Servidor
+from entidades.models import Discente, Servidor, UnidadeSIE
 
 try:  # django-simple-history é opcional
     from simple_history.models import HistoricalRecords
@@ -939,3 +939,29 @@ class ListaSIAFI(models.Model):
     @property
     def total(self) -> Decimal:
         return self.parcelas.aggregate(t=Sum("valor"))["t"] or ZERO
+
+
+class Almoxarifado(models.Model):
+    unidade_sie = models.ForeignKey(
+        UnidadeSIE,
+        on_delete=models.DO_NOTHING,
+        db_constraint=False,
+        db_column="id_unidade",
+    )
+    saldo = models.DecimalField(max_digits=13, decimal_places=2)
+    vl_credito_atual = models.DecimalField(max_digits=13, decimal_places=2)
+    vl_credito_ant = models.DecimalField(max_digits=13, decimal_places=2)
+    vl_comprometido = models.DecimalField(max_digits=13, decimal_places=2)
+    vl_debito = models.DecimalField(max_digits=13, decimal_places=2)
+    vl_transferido_db = models.DecimalField(max_digits=13, decimal_places=2)
+    vl_transferido_cr = models.DecimalField(max_digits=13, decimal_places=2)
+    cod_estruturado = models.CharField(max_length=50)
+    nome_unidade = models.CharField(max_length=220)
+    descr_cc = models.CharField(max_length=220)
+    id_almox = models.IntegerField(db_column="id_almox")
+    nome_almox = models.CharField(max_length=40)
+    pk = models.CompositePrimaryKey("id_almox", "unidade_sie", "cod_estruturado")
+
+    class Meta:
+        managed = False
+        db_table = "v_almoxarifados"

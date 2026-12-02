@@ -3,6 +3,7 @@ from decimal import Decimal
 from pathlib import Path
 
 from despesas.models import (
+    Almoxarifado,
     Finalidade,
     GrupoFinalidade,
     Natureza,
@@ -125,6 +126,26 @@ class Command(BaseCommand):
             pk = data.pop(pk_name)
             model._base_manager.update_or_create(pk=pk, defaults=data)
         return len(rows)
+
+    def load_almoxarifados(self, csv_path):
+        rows = self.read_csv(csv_path / "V_ALMOXARIFADOS.csv")
+        records = []
+        keys = set()
+        key_fields = ("id_almox", "unidade_sie_id", "cod_estruturado")
+        for row in rows:
+            data = self.row_to_model_data(Almoxarifado, row)
+            key = tuple(data[field] for field in key_fields)
+            if key in keys:
+                raise CommandError(
+                    "A view V_ALMOXARIFADOS contém chaves duplicadas: "
+                    f"{key!r}."
+                )
+            keys.add(key)
+            records.append(Almoxarifado(**data))
+
+        Almoxarifado.objects.all().delete()
+        Almoxarifado.objects.bulk_create(records)
+        return len(records)
 
     def load_units(self, csv_path):
         rows = self.read_csv(csv_path / "UNIDADES.csv")
@@ -292,6 +313,10 @@ class Command(BaseCommand):
             (
                 "V_UNIDADES_SIE.csv",
                 lambda: self.load_model_csv(csv_path, "V_UNIDADES_SIE.csv", UnidadeSIE),
+            ),
+            (
+                "V_ALMOXARIFADOS.csv",
+                lambda: self.load_almoxarifados(csv_path),
             ),
             ("UNIDADES.csv", lambda: self.load_units(csv_path)[0]),
             (

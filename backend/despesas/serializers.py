@@ -3,11 +3,12 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import transaction
 from drf_spectacular.types import OpenApiTypes
 from drf_spectacular.utils import extend_schema_field
-from entidades.models import Centro, Pessoa, Unidade
+from entidades.models import Centro, Pessoa, Unidade, UnidadeSIE
 from rest_framework import serializers
 
 from . import saldos, services
 from .models import (
+    Almoxarifado,
     Empenho,
     Finalidade,
     GrupoFinalidade,
@@ -584,3 +585,27 @@ class TransacaoCorrecaoSerializer(serializers.Serializer):
             )
         except (DjangoValidationError, services.RegraDeNegocio) as exc:
             raise serializers.ValidationError(api_validation_detail(exc)) from exc
+
+
+class AlmoxarifadoSerializer(serializers.ModelSerializer):
+    id_unidade = serializers.PrimaryKeyRelatedField(
+        queryset=UnidadeSIE.objects.all(), source="unidade_sie"
+    )
+
+    class Meta:
+        model = Almoxarifado
+        fields = [
+            "id_unidade",
+            "saldo",
+            "vl_credito_atual",
+            "vl_credito_ant",
+            "vl_comprometido",
+            "vl_debito",
+            "vl_transferido_db",
+            "vl_transferido_cr",
+            "cod_estruturado",
+            "nome_unidade",
+            "descr_cc",
+            "id_almox",
+            "nome_almox",
+        ]
