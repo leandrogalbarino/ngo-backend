@@ -7,6 +7,7 @@ from rest_framework import serializers
 
 from . import saldos, services
 from .models import (
+    Almoxarifado,
     Empenho,
     Finalidade,
     GrupoFinalidade,
@@ -254,6 +255,30 @@ class LancamentoSerializer(serializers.ModelSerializer):
             "finalidade",
             "montante",
             "id_lancamento_estornado",
+        ]
+
+
+class AlmoxarifadoSerializer(serializers.ModelSerializer):
+    id_unidade = serializers.IntegerField(source="unidade_sie_id", read_only=True)
+    unidade = serializers.CharField(source="nome_unidade", read_only=True)
+
+    class Meta:
+        model = Almoxarifado
+        fields = [
+            "id_unidade",
+            "unidade",
+            "saldo",
+            "vl_credito_atual",
+            "vl_credito_ant",
+            "vl_comprometido",
+            "vl_debito",
+            "vl_transferido_db",
+            "vl_transferido_cr",
+            "cod_estruturado",
+            "nome_unidade",
+            "descr_cc",
+            "id_almox",
+            "nome_almox",
         ]
 
 
