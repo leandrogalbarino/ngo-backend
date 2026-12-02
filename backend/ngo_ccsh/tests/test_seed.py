@@ -1,11 +1,24 @@
+import datetime as dt
+from decimal import Decimal
 from io import StringIO
 
-from despesas.models import Finalidade, Natureza, TipoMovimento
+from despesas import saldos
+from despesas.models import (
+    Empenho,
+    Finalidade,
+    Lancamento,
+    Natureza,
+    TipoMovimento,
+    Transacao,
+)
 from django.core.management import call_command
 from django.test import TestCase
-from entidades.models import Unidade
+from entidades.models import Centro, Unidade
 
-from ngo_ccsh.management.commands.seed_dev_database import mapear_unidade_pai
+from ngo_ccsh.management.commands.seed_dev_database import (
+    DEMO_PREFIX,
+    mapear_unidade_pai,
+)
 
 
 class UnitHierarchyMappingTests(TestCase):
@@ -68,4 +81,53 @@ class LegacyDatabaseSeedTests(TestCase):
         self.assertEqual(TipoMovimento.objects.count(), 12)
         self.assertFalse(
             Finalidade.objects.filter(pk__in=[36, 37, 39, 40, 41, 42, 43, 44]).exists()
+        )
+
+    def test_creates_valid_financial_demo_for_center_91_and_is_idempotent(self):
+        output = StringIO()
+        call_command("seed_dev_database", stdout=output)
+
+        ano = dt.date.today().year
+        prefixo = f"{DEMO_PREFIX} {ano}]"
+        centro = Centro.objects.get(pk=91)
+        unidade = Unidade.objects.get(pk=91)
+        self.assertEqual(unidade.centro_id, centro.pk)
+
+        transacoes = Transacao.objects.filter(justificativa__startswith=prefixo)
+        self.assertEqual(transacoes.count(), 8)
+        self.assertEqual(
+            transacoes.filter(operacao=Transacao.Operacao.CREDITO).count(), 2
+        )
+        self.assertEqual(
+            transacoes.filter(operacao=Transacao.Operacao.REFORCO).count(), 2
+        )
+        self.assertEqual(
+            transacoes.filter(operacao=Transacao.Operacao.DISTRIBUICAO).count(), 3
+        )
+        self.assertEqual(
+            transacoes.filter(operacao=Transacao.Operacao.DESPESA).count(), 1
+        )
+
+        empenhos = Empenho.objects.filter(
+            centro=centro,
+            ano_fiscal=ano,
+            numero_empenho__in=[f"SEED-CUS-{ano}", f"SEED-CAP-{ano}"],
+        )
+        self.assertEqual(empenhos.count(), 2)
+        empenho_custeio = empenhos.get(numero_empenho=f"SEED-CUS-{ano}")
+        self.assertEqual(saldos.saldo_empenho(empenho_custeio), Decimal("17500.00"))
+
+        linhas_unidade = Lancamento.objects.filter(
+            transacao__justificativa__startswith=prefixo,
+            unidade=unidade,
+        )
+        self.assertEqual(linhas_unidade.count(), 3)
+        self.assertEqual(
+            saldos.saldo_unidade(unidade, ano, Natureza.objects.get(nome="Custeio")),
+            Decimal("9500.00"),
+        )
+
+        call_command("seed_dev_database", stdout=StringIO())
+        self.assertEqual(
+            Transacao.objects.filter(justificativa__startswith=prefixo).count(), 8
         )

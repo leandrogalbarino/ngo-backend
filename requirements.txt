@@ -17,6 +17,8 @@ python-dotenv
 django-extensions
 django-filter
 drf-nested-routers
+openpyxl>=3.1,<4
+reportlab>=4,<5
 pygraphviz
 django-simple-history
 djangorestframework-stubs

@@ -68,6 +68,12 @@ python backend/manage.py migrate --settings=ngo_ccsh.dev_settings
 python backend/manage.py createsuperuser --settings=ngo_ccsh.dev_settings
 ```
 
+O `seed_dev_database` também prepara um cenário financeiro demonstrativo, usando os
+serializadores e serviços de negócio da API: dois empenhos (Custeio e Capital), três
+distribuições no centro CCSH (`91`) — duas para a unidade `91` — e uma despesa de
+R$ 2.500,00. Depois dela, o empenho de Custeio fica com R$ 17.500,00 disponíveis.
+Executar a seed novamente não duplica esse cenário no mesmo exercício.
+
 > [!NOTE]
 > É necessário usar um usuário que já exista no banco de dados para criar o super usuário. Use o CPF 00000000001
 > para isto.
@@ -143,3 +149,25 @@ Você pode verificar o contrato da API ao executar o backend e acessar o endere�
 ```bash
 python backend\manage.py runserver --settings=ngo_ccsh.dev_settings
 ```
+
+### Exportação de relatórios
+
+Os endpoints autenticados de transações e almoxarifados aceitam `formato=csv`,
+`formato=xlsx` ou `formato=pdf` (o padrão é `xlsx`). Cada endpoint responde
+diretamente com o arquivo exportado, pronto para ser salvo pelo cliente. Os filtros da
+listagem também podem ser usados na exportação:
+
+```text
+GET /despesas/transacoes/exportar/?formato=xlsx&centro=1&ano_fiscal=2026
+GET /despesas/almoxarifados/exportar/?formato=csv&id_unidade=1
+```
+
+O Excel de transações contém abas de extrato simplificado e completo. O CSV contém
+as linhas detalhadas do extrato; o PDF inclui o resumo e o detalhamento. O relatório
+de almoxarifados lista os saldos, créditos, débitos, comprometimentos e transferências.
+
+A geração dos arquivos fica em `backend/despesas/reports.py`; as actions de
+exportação ficam em `backend/despesas/views/transacoes.py` e
+`backend/despesas/views/almoxarifados.py`. XLSX inclui títulos, tabela com filtros,
+largura de colunas e formatação de valores. CSV é uma tabela delimitada por ponto e
+vírgula, sem formatação visual; PDF usa páginas horizontais para acomodar as colunas.

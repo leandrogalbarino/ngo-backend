@@ -1,7 +1,8 @@
 from decimal import Decimal
 
 from despesas.filters import TransacaoFilterSet
-from despesas.models import TipoMovimento, Transacao
+from despesas.models import Lancamento, TipoMovimento, Transacao
+from despesas.reports import export_report, transaction_report_sheets
 from despesas.serializers import (
     OperationTransacaoDataSerializer,
     TipoMovimentoSerializer,
@@ -50,6 +51,29 @@ class TransacoesViewSet(viewsets.ModelViewSet):
             status=status.HTTP_201_CREATED,
             headers=self.get_success_headers(result.data),
         )
+
+    @action(detail=False, methods=["get"], url_path="exportar")
+    def exportar(self, request):
+        transacoes = list(
+            self.filter_queryset(self.get_queryset())
+            .select_related("lista_siafi")
+            .prefetch_related("documentos__tipo_documento")
+        )
+        transacao_ids = [transacao.pk for transacao in transacoes]
+        lancamentos = (
+            Lancamento.objects.filter(transacao_id__in=transacao_ids)
+            .select_related(
+                "transacao",
+                "tipo_movimento",
+                "natureza",
+                "unidade",
+                "finalidade",
+                "empenho__finalidade",
+            )
+            .order_by("transacao__data", "transacao_id", "id_lancamento")
+        )
+        sheets = transaction_report_sheets(transacoes, lancamentos)
+        return export_report(request, "transacoes", "Extrato de transações", sheets)
 
     @action(detail=True, methods=["post"], url_path="corrigir")
     def corrigir(self, request, pk=None):
