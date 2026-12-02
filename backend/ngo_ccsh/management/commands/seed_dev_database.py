@@ -1,18 +1,24 @@
 import csv
+import datetime as dt
 from decimal import Decimal
 from pathlib import Path
+from types import SimpleNamespace
 
 from despesas.models import (
+    Empenho,
     Finalidade,
     GrupoFinalidade,
     Natureza,
     TipoDocumento,
     TipoDocumentoParaFinalidade,
     TipoMovimento,
+    Transacao,
 )
+from despesas.serializers import EmpenhoSerializer, TransacaoOperationSerializer
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, models, transaction
+from django.utils.crypto import get_random_string
 from entidades.models import (
     Cargo,
     Centro,
@@ -28,6 +34,20 @@ from entidades.models import (
     UnidadeSIE,
 )
 from tqdm import tqdm
+from usuarios.models import Usuario
+
+DEMO_USER_EMAIL = "seed-financeiro@example.invalid"
+DEMO_CENTRO_ID = 91
+DEMO_UNIDADE_ID = 91
+DEMO_PREFIX = "[SEED DEMO CCSH"
+DEMO_CREDITOS = {
+    "Custeio": Decimal("50000.00"),
+    "Capital": Decimal("20000.00"),
+}
+DEMO_EMPENHOS = {
+    "Custeio": Decimal("20000.00"),
+    "Capital": Decimal("10000.00"),
+}
 
 LEGACY_MOVEMENTS = {
     36: TipoMovimento.Codigo.REFORCO_EMPENHO,
@@ -260,6 +280,218 @@ class Command(BaseCommand):
             loaded += 1
         return loaded
 
+    def demo_usuario(self):
+        usuario = Usuario.objects.filter(email=DEMO_USER_EMAIL).first()
+        if usuario:
+            return usuario
+
+        cpf = get_random_string(11, allowed_chars="0123456789")
+        while Pessoa.objects.filter(cpf=cpf).exists():
+            cpf = get_random_string(11, allowed_chars="0123456789")
+        pessoa = Pessoa.objects.create(
+            nome_pessoa="Usuário da seed financeira",
+            cpf=cpf,
+            rg=cpf,
+        )
+        usuario = Usuario.objects.create(
+            cpf=cpf,
+            email=DEMO_USER_EMAIL,
+            pessoa=pessoa,
+        )
+        usuario.set_unusable_password()
+        usuario.save(update_fields=["password"])
+        return usuario
+
+    @staticmethod
+    def finalidade_demo(natureza):
+        finalidades = Finalidade.objects.filter(natureza=natureza, ativo=True).order_by(
+            "pk"
+        )
+        for finalidade in finalidades:
+            documentos_obrigatorios = list(
+                TipoDocumentoParaFinalidade.objects.filter(
+                    finalidade=finalidade,
+                    ativo=True,
+                    obrigatorio=True,
+                    tipo_documento__ativo=True,
+                )
+                .select_related("tipo_documento")
+                .order_by("tipo_documento_id")
+            )
+            return finalidade, documentos_obrigatorios
+        raise CommandError(
+            f"Não há finalidade ativa para a natureza '{natureza.nome}'."
+        )
+
+    @staticmethod
+    def criar_transacao_api(data, usuario):
+        serializer = TransacaoOperationSerializer(
+            data=data,
+            context={"request": SimpleNamespace(user=usuario)},
+        )
+        serializer.is_valid(raise_exception=True)
+        return serializer.save()
+
+    def seed_demo_financeiro(self):
+        ano = dt.date.today().year
+        prefixo = f"{DEMO_PREFIX} {ano}]"
+        if Transacao.objects.filter(justificativa__startswith=prefixo).exists():
+            self.stdout.write("Cenário financeiro de demonstração já existe; ignorado.")
+            return False
+
+        centro = Centro.objects.filter(pk=DEMO_CENTRO_ID).first()
+        if centro is None:
+            raise CommandError(
+                f"Centro {DEMO_CENTRO_ID} não encontrado após carregar os catálogos."
+            )
+        unidade = Unidade.objects.filter(pk=DEMO_UNIDADE_ID, centro=centro).first()
+        if unidade is None:
+            raise CommandError(
+                f"Unidade {DEMO_UNIDADE_ID} não pertence ao centro {DEMO_CENTRO_ID}."
+            )
+        outra_unidade = (
+            Unidade.objects.filter(centro=centro)
+            .exclude(pk=unidade.pk)
+            .order_by("pk")
+            .first()
+        )
+        if outra_unidade is None:
+            raise CommandError(
+                f"Não há outra unidade cadastrada no centro {DEMO_CENTRO_ID} "
+                "para demonstrar distribuição."
+            )
+
+        naturezas = {}
+        finalidades = {}
+        for nome in DEMO_CREDITOS:
+            natureza = Natureza.objects.filter(nome__iexact=nome, ativo=True).first()
+            if natureza is None:
+                raise CommandError(f"A natureza ativa '{nome}' não foi carregada.")
+            finalidade, docs_obrigatorios = self.finalidade_demo(natureza)
+            naturezas[nome] = natureza
+            finalidades[nome] = (finalidade, docs_obrigatorios)
+
+        numeros_empenho = {
+            nome: f"SEED-{nome[:3].upper()}-{ano}" for nome in DEMO_EMPENHOS
+        }
+        conflitos = Empenho.objects.filter(
+            centro=centro,
+            ano_fiscal=ano,
+            numero_empenho__in=numeros_empenho.values(),
+        )
+        if conflitos.exists():
+            raise CommandError(
+                "Já existe empenho com número reservado para a seed, mas não foi "
+                "encontrado o cenário financeiro completo. Verifique os lançamentos "
+                "antes de executar novamente."
+            )
+
+        usuario = self.demo_usuario()
+        empenhos = {}
+        for nome, natureza in naturezas.items():
+            finalidade, _ = finalidades[nome]
+            serializer = EmpenhoSerializer(
+                data={
+                    "numero_empenho": numeros_empenho[nome],
+                    "id_centro": centro.pk,
+                    "ano_fiscal": ano,
+                    "id_natureza": natureza.pk,
+                    "id_finalidade": finalidade.pk,
+                }
+            )
+            serializer.is_valid(raise_exception=True)
+            empenhos[nome] = serializer.save()
+
+        for nome, valor in DEMO_CREDITOS.items():
+            self.criar_transacao_api(
+                {
+                    "operacao": Transacao.Operacao.CREDITO,
+                    "id_centro": centro.pk,
+                    "ano_fiscal": ano,
+                    "id_natureza": naturezas[nome].pk,
+                    "montante": str(valor),
+                    "data": dt.date(ano, 1, 2),
+                    "justificativa": f"{prefixo} Crédito de {nome}.",
+                },
+                usuario,
+            )
+
+        for nome, empenho in empenhos.items():
+            self.criar_transacao_api(
+                {
+                    "operacao": Transacao.Operacao.REFORCO,
+                    "id_empenho": empenho.pk,
+                    "montante": str(DEMO_EMPENHOS[nome]),
+                    "data": dt.date(ano, 1, 3),
+                    "justificativa": f"{prefixo} Empenho de {nome}.",
+                },
+                usuario,
+            )
+
+        distribuicoes = [
+            ("Custeio", unidade, Decimal("12000.00")),
+            ("Capital", unidade, Decimal("5000.00")),
+            ("Custeio", outra_unidade, Decimal("3000.00")),
+        ]
+        for nome, destino, valor in distribuicoes:
+            self.criar_transacao_api(
+                {
+                    "operacao": Transacao.Operacao.DISTRIBUICAO,
+                    "id_centro": centro.pk,
+                    "ano_fiscal": ano,
+                    "id_natureza": naturezas[nome].pk,
+                    "id_unidade": destino.pk,
+                    "montante": str(valor),
+                    "data": dt.date(ano, 1, 4),
+                    "justificativa": (
+                        f"{prefixo} Distribuição de {nome} para "
+                        f"{destino.nome_unidade}."
+                    ),
+                },
+                usuario,
+            )
+
+        finalidade, docs_obrigatorios = finalidades["Custeio"]
+        documentos = [
+            {
+                "id_tipo_documento": item.tipo_documento_id,
+                "valor": self.valor_documento_demo(item.tipo_documento, ano),
+            }
+            for item in docs_obrigatorios
+        ]
+        self.criar_transacao_api(
+            {
+                "operacao": Transacao.Operacao.DESPESA,
+                "id_empenho": empenhos["Custeio"].pk,
+                "id_unidade": unidade.pk,
+                "id_finalidade": finalidade.pk,
+                "montante": "2500.00",
+                "documentos": documentos,
+                "data": dt.date(ano, 1, 5),
+                "justificativa": (
+                    f"{prefixo} Despesa de demonstração em {finalidade.nome}."
+                ),
+            },
+            usuario,
+        )
+
+        self.stdout.write(
+            self.style.SUCCESS(
+                f"Cenário financeiro criado para o centro {centro.pk} ({ano}): "
+                "2 empenhos, 3 distribuições e 1 despesa; "
+                "o empenho de Custeio ainda tem R$ 17.500,00."
+            )
+        )
+        return True
+
+    @staticmethod
+    def valor_documento_demo(tipo_documento, ano):
+        if tipo_documento.tipo_dado == TipoDocumento.TipoDado.DATA:
+            return f"{ano}-01-05"
+        if tipo_documento.tipo_dado == TipoDocumento.TipoDado.NUMERO:
+            return "1"
+        return f"Seed de desenvolvimento {ano}"
+
     @transaction.atomic
     def handle(self, *args, **kwargs):
         if connection.vendor != "sqlite":
@@ -336,6 +568,8 @@ class Command(BaseCommand):
 
         for codigo, _ in TipoMovimento.Codigo.choices:
             TipoMovimento.obter(codigo)
+
+        self.seed_demo_financeiro()
 
         units, parents = self.load_units_counts(csv_path)
         self.stdout.write(
