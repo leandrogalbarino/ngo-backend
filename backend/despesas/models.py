@@ -253,6 +253,9 @@ class Empenho(models.Model):
 
     id_empenho = models.AutoField(primary_key=True, db_column="id_empenho")
     numero_empenho = models.CharField(max_length=32)
+    numero_empenho_sie = models.CharField(
+        max_length=32, null=True, blank=True, db_column="numero_empenho_sie"
+    )
     numero_pen = models.CharField(max_length=32, unique=True, null=True, blank=True)
     centro = models.ForeignKey(
         "entidades.Centro",

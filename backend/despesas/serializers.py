@@ -194,6 +194,7 @@ class EmpenhoSerializer(serializers.ModelSerializer):
         fields = [
             "id_empenho",
             "numero_empenho",
+            "numero_empenho_sie",
             "numero_pen",
             "id_centro",
             "centro",
@@ -372,7 +373,7 @@ class TransacaoOperationSerializer(serializers.Serializer):
     SUPPORTED_OPERATIONS = [
         (Transacao.Operacao.CREDITO, "Crédito"),
         (Transacao.Operacao.REFORCO, "Reforço de empenho"),
-        (Transacao.Operacao.DISTRIBUICAO, "Distribuição do centro para unidade"),
+        (Transacao.Operacao.DISTRIBUICAO, "IDR - Distribuição do centro para unidade"),
         (Transacao.Operacao.TRANSFERENCIA, "Transferência entre unidades"),
         (Transacao.Operacao.DESPESA, "Despesa"),
         (Transacao.Operacao.ANULACAO, "Anulação"),
